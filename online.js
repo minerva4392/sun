@@ -1,6 +1,6 @@
 (() => {
   const $ = id => document.getElementById(id);
-  const roleNames = { blind: '색깔 제한 해제 담당', mute: '말 없는 매뉴얼 담당', deaf: '듣지 못하는 해결 담당' };
+  const roleNames = { blind: '색약 해제 담당', mute: '무음 매뉴얼 담당', deaf: '폭탄 관찰 담당' };
   let ws, role, host = false, connected = false, lastStatus = 'waiting', activeState = null, renderedRound = -1;
   async function loadLeaderboard() {
     const list = $('leaderboardList'); if (!list) return;
@@ -42,15 +42,16 @@
         document.body.dataset.role = role;
         $('startBtn').style.display = 'none'; $('resetBtn').style.display = 'none';
         $('audioBtn').style.display = 'none'; $('replayBtn').style.display = $('passBtn').style.display = 'none';
-        if (role === 'deaf') $('audioStatus').textContent = '기기를 음소거하세요. 매뉴얼 규칙과 폭탄 신호를 조합해요.';
-        if (role === 'mute') $('audioStatus').textContent = '매뉴얼을 읽고 아래 버튼으로 규칙을 무음 전달하세요.';
-        if (role === 'blind') $('audioStatus').textContent = '색 대신 번호 지시를 확인하고 폭탄 버튼을 직접 누르세요.';
+        if (role === 'deaf') $('audioStatus').textContent = '폭탄의 색, 기호, 점멸 특징을 말 없는 담당에게 하나씩 전달하세요.';
+        if (role === 'mute') $('audioStatus').textContent = '설명과 맞는 매뉴얼을 찾고 번호에 해당하는 손짓을 보내세요.';
+        if (role === 'blind') $('audioStatus').textContent = '매뉴얼은 보이지 않아요. 손짓 약속을 따라 폭탄 버튼을 누르세요.';
         configureRole();
         return;
       }
       if (msg.type === 'state') renderState(msg);
-      if (msg.type === 'team-message' && role === 'deaf') { $('message').textContent = `매뉴얼 전달 › ${msg.text}`; $('message').classList.remove('empty'); }
-      if (msg.type === 'guide' && role === 'blind') { $('deafHint').style.display = 'block'; $('deafHint').textContent = `해결 담당의 지시 › ${msg.text}`; $('operatorNote').textContent = '지시받은 번호의 폭탄 버튼을 누르세요.'; }
+      if (msg.type === 'bomb-description' && role === 'mute') { $('message').textContent += ($('message').textContent ? '\n' : '') + msg.text; $('message').classList.remove('empty'); }
+      if (msg.type === 'manual-result' && role === 'mute') { $('message').textContent = msg.text; $('message').classList.remove('empty'); }
+      if (msg.type === 'gesture' && role === 'blind') { $('deafHint').style.display = 'block'; $('deafHint').textContent = `받은 손짓: ${msg.icon}`; $('operatorNote').textContent = '손짓 약속에 맞는 번호의 버튼을 누르세요.'; }
     };
     ws.onclose = () => { connected = false; status('연결이 종료됐어요. 서버를 실행하고 http://localhost:3000 에서 참가해 주세요.'); };
     ws.onerror = () => status('게임 서버에 연결할 수 없어요. 서버를 실행한 뒤 http://localhost:3000 으로 접속해 주세요.');
@@ -59,32 +60,28 @@
     document.querySelector('.arena .controls').style.display = 'none';
     if (role === 'blind') {
       $('question').style.display = $('subhint').style.display = 'none';
-      $('deafHint').style.display = 'block'; $('deafHint').textContent = '해결 담당의 번호 지시를 기다리세요.';
+      $('deafHint').style.display = 'block'; $('deafHint').textContent = '매뉴얼 담당자의 손짓을 기다리세요.';
       document.querySelector('.msg-head').style.display = $('message').style.display = $('messageButtons').style.display = 'none';
       $('choices').style.display = 'flex';
-      $('operatorNote').textContent = '매뉴얼은 보이지 않아요. 해결 담당이 알려준 번호만 눌러 주세요.';
+      $('operatorNote').textContent = '매뉴얼은 보이지 않아요. 손짓 약속: 주먹=1번 · 검지=2번 · V자=3번.';
       const bindChoices = () => $('choices').querySelectorAll('[data-index]').forEach(b => b.onclick = e => { e.stopPropagation(); send('answer', { choice: Number(b.dataset.index) }); });
       bindChoices();
       const observer = new MutationObserver(bindChoices); observer.observe($('choices'), { childList: true });
     } else if (role === 'mute') {
-      $('question').style.display = 'block'; $('question').textContent = '매뉴얼을 불러오는 중…'; $('subhint').style.display = $('deafHint').style.display = 'none';
-      $('choices').style.display = 'none'; $('messageButtons').style.display = 'grid';
-      $('messageButtons').innerHTML = '<button class="msg-btn" id="sendManual" disabled>규칙을 해결 담당에게 전달</button>';
-      $('operatorNote').textContent = '매 라운드 바뀌는 매뉴얼을 읽고 전달해야 작전이 진행돼요.';
-      $('sendManual').onclick = () => { if (activeState && activeState.manual && !activeState.manualSent) send('message'); };
+      $('question').style.display = 'block'; $('question').textContent = '폭탄 관찰 담당의 설명을 듣고 맞는 매뉴얼을 찾으세요.'; $('subhint').style.display = $('deafHint').style.display = 'none';
+      $('choices').replaceChildren(); $('choices').style.display = 'grid'; $('messageButtons').style.display = 'grid';
+      $('messageButtons').innerHTML = '';
+      $('operatorNote').textContent = '정답 매뉴얼을 선택한 뒤 버튼 번호에 맞는 손짓을 보내세요. 말로 설명할 수 없어요.';
     } else {
       $('choices').style.display = 'none'; $('question').style.display = 'none';
       $('subhint').style.display = $('deafHint').style.display = 'block'; $('messageButtons').style.display = 'grid';
-      $('subhint').textContent = '매뉴얼과 폭탄 신호를 대조해 번호를 계산하세요.';
-      $('deafHint').textContent = '폭탄 신호를 불러오는 중…';
-      $('operatorNote').textContent = '매뉴얼 규칙을 받은 뒤 계산한 번호를 색깔 제한 담당에게 알려주세요.';
-      $('messageButtons').innerHTML = [1,2,3].map(n => '<button class="msg-btn" data-guide="' + (n - 1) + '" disabled>' + n + '번이라고 지시</button>').join('');
-      $('messageButtons').querySelectorAll('[data-guide]').forEach(b => b.onclick = () => {
-        if (!activeState || !activeState.manualReceived) return;
-        const choice = Number(b.dataset.guide);
-        $('message').textContent = '지시 전달 › ' + (choice + 1) + '번 버튼'; $('message').classList.remove('empty');
-        send('guide', { choice });
-      });
+      $('subhint').textContent = '폭탄 모습을 살펴보고 특징을 하나씩 말 없는 매뉴얼 담당에게 전달하세요.';
+      $('deafHint').textContent = '관찰한 폭탄 신호를 불러오는 중…';
+      $('operatorNote').textContent = '색, 기호, 점멸 방식을 각각 전달하면 매뉴얼 담당이 맞는 설명서를 찾을 수 있어요.';
+      $('messageButtons').innerHTML = [
+        ['color', '색 설명 전달'], ['symbol', '기호 설명 전달'], ['pattern', '점멸 방식 전달']
+      ].map(([field, label]) => '<button class="msg-btn" data-field="' + field + '">' + label + '</button>').join('');
+      $('messageButtons').querySelectorAll('[data-field]').forEach(b => b.onclick = () => send('describe', { field: b.dataset.field }));
     }
   }
   function renderState(s) {
@@ -109,32 +106,41 @@
       if (renderedRound !== s.round) {
         renderedRound = s.round;
         $('round').textContent = 'MODULE 0' + (s.round + 1) + ' / 03';
-        $('message').textContent = role === 'deaf' ? '매뉴얼 담당이 규칙을 전달하기를 기다리세요.' : role === 'blind' ? '해결 담당의 번호 지시를 기다리세요.' : '이번 라운드 매뉴얼을 확인하고 전달하세요.';
+        $('message').textContent = role === 'mute' ? '' : role === 'deaf' ? '폭탄 특징을 전달하세요.' : '매뉴얼 담당자의 손짓을 기다리세요.';
         $('message').classList.add('empty');
-        $('deafHint').textContent = role === 'blind' ? '해결 담당의 번호 지시를 기다리세요.' : '';
+        $('deafHint').textContent = role === 'blind' ? '매뉴얼 담당자의 손짓을 기다리세요.' : '';
         if (role === 'blind' && lastStatus !== 'playing' && 'speechSynthesis' in window) {
-          const u = new SpeechSynthesisUtterance('작전 시작. 해결 담당의 번호 지시를 기다리세요.'); u.lang = 'ko-KR'; speechSynthesis.speak(u);
+          const u = new SpeechSynthesisUtterance('작전 시작. 매뉴얼 담당자의 손짓을 기다리세요.'); u.lang = 'ko-KR'; speechSynthesis.speak(u);
         }
       }
       if (role === 'mute') {
         $('question').style.display = 'block';
-        $('question').textContent = s.manual || '매뉴얼 규칙을 불러오는 중…';
-        const button = $('sendManual');
-        if (button) button.disabled = !s.manual || s.manualSent;
-        $('operatorNote').textContent = s.manualSent ? '규칙을 전달했어요. 다음 라운드를 기다리세요.' : '규칙을 읽고 해결 담당에게 전달하세요.';
+        $('question').textContent = s.cluesReady ? '세 가지 폭탄 설명을 확인하고 정확한 매뉴얼을 선택하세요.' : '폭탄 관찰 담당의 특징 설명을 기다리세요.';
+        $('choices').innerHTML = (s.manuals || []).map(manual => '<button class="choice manual-choice" data-manual="' + manual.id + '"' + (!s.cluesReady || s.manualSelected ? ' disabled' : '') + '>' + manual.text + '</button>').join('');
+        $('choices').querySelectorAll('[data-manual]').forEach(button => button.onclick = () => send('select-manual', { index: Number(button.dataset.manual) }));
+        if (s.manualSelected) {
+          $('messageButtons').innerHTML = [
+            ['✊', '주먹'], ['☝️', '검지'], ['✌️', 'V자']
+          ].map((item, index) => '<button class="msg-btn" data-gesture="' + index + '"' + (s.gestureSent ? ' disabled' : '') + '>' + item[0] + ' ' + item[1] + '</button>').join('');
+          $('messageButtons').querySelectorAll('[data-gesture]').forEach(button => button.onclick = () => send('gesture', { choice: Number(button.dataset.gesture) }));
+        } else $('messageButtons').innerHTML = '';
+        $('operatorNote').textContent = s.gestureSent ? '손짓을 전달했어요. 해제 담당이 폭탄을 누르기를 기다리세요.' : s.manualSelected ? '매뉴얼의 버튼 번호와 같은 손짓을 선택하세요.' : '설명과 맞는 매뉴얼을 골라야 다음 단계로 갈 수 있어요.';
       }
       if (role === 'deaf') {
         const signal = s.signal;
-        $('deafHint').textContent = signal ? '폭탄 신호 › 색 ' + signal.color + ' · 기호 ' + signal.symbol + ' · 점멸 ' + signal.pattern : '폭탄 신호를 불러오는 중…';
-        $('messageButtons').querySelectorAll('[data-guide]').forEach(b => { b.disabled = !s.manualReceived; });
-        if (!s.manualReceived && renderedRound === s.round) {
-          $('message').textContent = '말 없는 매뉴얼 담당의 규칙 전달을 기다리세요.';
-          $('message').classList.add('empty');
-        }
+        $('deafHint').textContent = signal ? '폭탄 모습 › 색 ' + signal.color + ' · 기호 ' + signal.symbol + ' · 점멸 ' + signal.pattern : '폭탄 신호를 불러오는 중…';
+        $('messageButtons').querySelectorAll('[data-field]').forEach(button => { button.disabled = (s.cluesSent || []).includes(button.dataset.field); });
       }
-      if (role === 'blind' && !s.hasGuide) {
-        $('deafHint').textContent = '해결 담당의 번호 지시를 기다리세요.';
-        $('operatorNote').textContent = '매뉴얼은 보이지 않아요. 전달받은 번호만 누르세요.';
+      if (role === 'blind') {
+        const signal = s.signal;
+        $('bombDisplay').hidden = false;
+        $('signalLight').style.backgroundColor = ({ 빨강: '#d9655b', 파랑: '#5889a5', 초록: '#81775a' })[signal?.color] || '#66716a';
+        $('signalSymbol').textContent = ({ 별: '★', 원: '●', 삼각형: '▲' })[signal?.symbol] || '◇';
+        $('signalPattern').textContent = ({ 고정: '━━━━', '느리게 점멸': '●  ●', '빠르게 점멸': '●●●' })[signal?.pattern] || '···';
+        if (!s.hasGesture) {
+          $('deafHint').textContent = '매뉴얼 담당자의 손짓을 기다리세요.';
+          $('operatorNote').textContent = '손짓 약속: 주먹=1번 · 검지=2번 · V자=3번.';
+        }
       }
     }
     if (s.status === 'won' || s.status === 'failed') {
@@ -152,7 +158,7 @@
   $('refreshLeaderboard').onclick = loadLeaderboard;
   $('joinRoom').onclick = () => connect('join');
   $('onlineStart').onclick = () => send('start');
-  $('readyBtn').onclick = () => { document.querySelector('.modal p').textContent = '색깔 제한 담당이 폭탄을 누릅니다. 말 없는 담당은 매뉴얼 규칙을 무음 전달하고, 듣지 못하는 담당은 폭탄 신호와 규칙을 풀어 번호를 시각적으로 알려줍니다.'; status('세 명 모두 다른 컴퓨터에서 같은 방 코드로 접속하면 됩니다.'); };
+  $('readyBtn').onclick = () => { document.querySelector('.modal p').textContent = '폭탄 관찰 담당이 세 가지 특징을 전달합니다. 말 없는 매뉴얼 담당은 세 설명서 중 맞는 것을 고르고 손짓을 보냅니다. 색약 해제 담당은 손짓 약속대로 폭탄 버튼을 누릅니다.'; status('세 명 모두 다른 컴퓨터에서 같은 방 코드로 접속하면 됩니다.'); };
   $('copyInvite').onclick = async () => {
     let base = location.protocol === 'file:' ? 'http://localhost:3000/' : location.href;
     if (location.hostname === 'localhost' || location.protocol === 'file:') {

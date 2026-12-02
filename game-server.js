@@ -11,24 +11,42 @@ const port = Number(process.env.PORT || 3000);
 const colors = ['빨강', '파랑', '초록'];
 const symbols = ['별', '원', '삼각형'];
 const patterns = ['고정', '느리게 점멸', '빠르게 점멸'];
+const features = [
+  { key: 'color', label: '색', subject: '색이', values: colors },
+  { key: 'symbol', label: '기호', subject: '기호가', values: symbols },
+  { key: 'pattern', label: '점멸 방식', subject: '점멸 방식이', values: patterns }
+];
+const gestures = [
+  { icon: '✊', name: '주먹' },
+  { icon: '☝️', name: '검지' },
+  { icon: '✌️', name: 'V자' }
+];
 function makeModule() {
   const signal = { color: colors[randomInt(colors.length)], symbol: symbols[randomInt(symbols.length)], pattern: patterns[randomInt(patterns.length)] };
-  const fields = [
-    { key: 'color', label: '색이', values: colors },
-    { key: 'symbol', label: '기호가', values: symbols },
-    { key: 'pattern', label: '점멸 방식이', values: patterns }
-  ];
-  const field = fields[randomInt(fields.length)];
-  const target = field.values[randomInt(field.values.length)];
-  const yes = randomInt(3);
-  let no = randomInt(2);
-  if (no >= yes) no++;
-  const matched = signal[field.key] === target;
-  const answer = matched ? yes : no;
+  const targetFeature = features[randomInt(features.length)];
+  const correctValue = signal[targetFeature.key];
+  const correct = { key: targetFeature.key, value: correctValue, action: randomInt(3), correct: true };
+  const cards = [correct];
+  const seen = new Set([`${correct.key}:${correct.value}`]);
+  while (cards.length < 3) {
+    const feature = features[randomInt(features.length)];
+    const wrongValues = feature.values.filter(value => value !== signal[feature.key]);
+    const value = wrongValues[randomInt(wrongValues.length)];
+    const signature = `${feature.key}:${value}`;
+    if (seen.has(signature)) continue;
+    seen.add(signature);
+    cards.push({ key: feature.key, value, action: randomInt(3), correct: false });
+  }
+  for (let i = cards.length - 1; i > 0; i--) { const j = randomInt(i + 1); [cards[i], cards[j]] = [cards[j], cards[i]]; }
   return {
     signal,
-    answer,
-    manual: `매뉴얼 규칙: 표시의 ${field.label} '${target}'이면 ${yes + 1}번, 아니면 ${no + 1}번 버튼을 누른다.`,
+    answer: correct.action,
+    correctManual: cards.findIndex(card => card.correct),
+    manuals: cards.map((card, index) => ({
+      id: index,
+      text: `표시의 ${features.find(feature => feature.key === card.key).subject} ${card.value}이면 ${card.action + 1}번 버튼을 누른다.`,
+      action: card.action
+    })),
     clue: `표시 색: ${signal.color}　기호: ${signal.symbol}　점멸: ${signal.pattern}`
   };
 }
@@ -124,9 +142,14 @@ function publicState(room, playerId) {
     code: room.code, players: room.players.map(p => ({ name: p.name, role: p.role, connected: p.connected })),
     host: room.host, hostRole: room.players.find(p => p.id === room.host)?.role, isHost: room.host === playerId, started: room.status === 'playing', round: room.round,
     timeLeft, strikes: room.strikes, status: room.status,
-    ...(player?.role === 'mute' && module ? { manual: module.manual, manualSent: room.manualDeliveredRound === room.round } : {}),
-    ...(player?.role === 'deaf' && module ? { signal: module.signal, clue: module.clue, manualReceived: room.manualDeliveredRound === room.round } : {}),
-    ...(player?.role === 'blind' && module ? { hasGuide: room.guideSentRound === room.round } : {})
+    ...(player?.role === 'mute' && module ? {
+      manuals: module.manuals.map(({ id, text }) => ({ id, text })),
+      cluesReady: room.cluesSent?.length === 3,
+      manualSelected: room.manualSelectedRound === room.round,
+      gestureSent: room.gestureSentRound === room.round
+    } : {}),
+    ...(player?.role === 'deaf' && module ? { signal: module.signal, cluesSent: room.cluesSent || [] } : {}),
+    ...(player?.role === 'blind' && module ? { signal: module.signal, hasGesture: room.gestureSentRound === room.round } : {})
   };
 }
 function addEvent(room, event) {
@@ -140,7 +163,10 @@ function broadcast(room) {
     send(ws, 'state', publicState(room, ws.id));
     const cursor = ws.eventCursor ?? room.eventId;
     for (const event of room.events) {
-      if (event.id > cursor && event.target === ws.role) send(ws, event.type, { text: event.text, from: event.from });
+      if (event.id > cursor && event.target === ws.role) {
+        const { id, target, ...payload } = event;
+        send(ws, event.type, payload);
+      }
     }
     ws.eventCursor = room.eventId;
   }
@@ -221,33 +247,54 @@ wss.on('connection', ws => {
         if (room.host !== ws.id) return 'only-host';
         if (room.players.length !== 3) return 'need-three';
         if (room.status === 'playing') return 'already-playing';
-        room.round = 0; room.timeLeft = 120; room.strikes = 0; room.status = 'playing'; room.startedAt = Date.now(); room.endsAt = room.startedAt + 120000; room.runId = randomUUID(); room.score = null; room.scoreSaved = true; room.modules = makeModules(); room.manualDeliveredRound = -1; room.guideSentRound = -1; room.guidedChoice = null; return 'updated';
+        room.round = 0; room.timeLeft = 120; room.strikes = 0; room.status = 'playing'; room.startedAt = Date.now(); room.endsAt = room.startedAt + 120000; room.runId = randomUUID(); room.score = null; room.scoreSaved = true; room.modules = makeModules(); room.cluesSent = []; room.manualSelectedRound = -1; room.selectedAction = null; room.gestureSentRound = -1; room.gestureAction = null; return 'updated';
       }
-      if (msg.type === 'message' && player.role === 'mute' && room.status === 'playing') {
-        if (room.manualDeliveredRound === room.round) return 'ignored';
-        room.manualDeliveredRound = room.round;
-        addEvent(room, { type: 'team-message', target: 'deaf', text: room.modules[room.round].manual, from: player.name }); return 'updated';
+      if (msg.type === 'describe' && player.role === 'deaf' && room.status === 'playing') {
+        const field = features.find(item => item.key === msg.field);
+        if (!field || room.cluesSent.includes(field.key)) return 'ignored';
+        room.cluesSent.push(field.key);
+        const value = room.modules[room.round].signal[field.key];
+        addEvent(room, { type: 'bomb-description', target: 'mute', text: `폭탄 설명 · ${field.label}: ${value}`, field: field.key, value });
+        return 'updated';
       }
-      if (msg.type === 'guide' && player.role === 'deaf' && room.status === 'playing') {
+      if (msg.type === 'select-manual' && player.role === 'mute' && room.status === 'playing') {
+        if (room.cluesSent.length < 3) return 'need-clues';
+        if (room.manualSelectedRound === room.round) return 'manual-already-selected';
+        const selected = Number(msg.index);
+        if (![0, 1, 2].includes(selected)) return 'ignored';
+        const module = room.modules[room.round];
+        if (selected !== module.correctManual) {
+          room.strikes++;
+          addEvent(room, { type: 'manual-result', target: 'mute', text: '그 설명서는 폭탄 신호와 맞지 않아요. 다시 확인해 주세요.' });
+          if (room.strikes >= 3) { room.status = 'failed'; room.endsAt = null; }
+          return 'updated';
+        }
+        room.manualSelectedRound = room.round;
+        room.selectedAction = module.manuals[selected].action;
+        addEvent(room, { type: 'manual-result', target: 'mute', text: '맞는 매뉴얼입니다. 이제 해당 번호의 손짓을 보내세요.' });
+        return 'updated';
+      }
+      if (msg.type === 'gesture' && player.role === 'mute' && room.status === 'playing') {
         const choice = Number(msg.choice);
-        if (room.manualDeliveredRound !== room.round) return 'need-manual';
+        if (room.manualSelectedRound !== room.round) return 'need-manual-selection';
         if (![0, 1, 2].includes(choice)) return 'ignored';
-        room.guideSentRound = room.round;
-        room.guidedChoice = choice;
-        addEvent(room, { type: 'guide', target: 'blind', text: `${choice + 1}번 버튼을 누르세요.`, from: player.name }); return 'updated';
+        room.gestureSentRound = room.round;
+        room.gestureAction = choice;
+        addEvent(room, { type: 'gesture', target: 'blind', icon: gestures[choice].icon });
+        return 'updated';
       }
       if (msg.type === 'answer' && player.role === 'blind' && room.status === 'playing') {
         const choice = Number(msg.choice);
         if (![0, 1, 2].includes(choice)) return 'ignored';
-        if (room.guideSentRound !== room.round) return 'need-guide';
+        if (room.gestureSentRound !== room.round) return 'need-gesture';
         if (room.endsAt <= Date.now()) { room.status = 'failed'; room.endsAt = null; return 'updated'; }
-        if (choice === room.guidedChoice && choice === room.modules[room.round].answer) {
+        if (choice === room.gestureAction && choice === room.modules[room.round].answer) {
           room.round++;
-          room.manualDeliveredRound = -1; room.guideSentRound = -1; room.guidedChoice = null;
+          room.cluesSent = []; room.manualSelectedRound = -1; room.selectedAction = null; room.gestureSentRound = -1; room.gestureAction = null;
           if (room.round >= room.modules.length) { room.status = 'won'; room.endsAt = null; room.score = { runId: room.runId, team: room.teamName || '해오름제 팀', seconds: Math.floor((Date.now() - room.startedAt) / 1000), strikes: room.strikes, playedAt: new Date().toISOString() }; room.scoreSaved = false; }
         } else {
           room.strikes++;
-          room.guideSentRound = -1; room.guidedChoice = null;
+          room.cluesSent = []; room.manualSelectedRound = -1; room.selectedAction = null; room.gestureSentRound = -1; room.gestureAction = null;
           if (room.strikes >= 3) { room.status = 'failed'; room.endsAt = null; }
         }
         return 'updated';
@@ -256,8 +303,9 @@ wss.on('connection', ws => {
     });
     if (result.result === 'only-host') { send(ws, 'error', { message: '방장만 게임을 시작할 수 있어요.' }); return; }
     if (result.result === 'need-three') { send(ws, 'error', { message: '세 역할이 모두 참가해야 시작할 수 있어요.' }); return; }
-    if (result.result === 'need-manual') { send(ws, 'error', { message: '먼저 매뉴얼 담당이 규칙을 전달해야 해요.' }); return; }
-    if (result.result === 'need-guide') { send(ws, 'error', { message: '먼저 해결 담당의 번호 지시를 기다려 주세요.' }); return; }
+    if (result.result === 'need-clues') { send(ws, 'error', { message: '폭탄 설명 세 가지를 모두 전달받은 뒤 매뉴얼을 고르세요.' }); return; }
+    if (result.result === 'need-manual-selection') { send(ws, 'error', { message: '먼저 맞는 매뉴얼을 선택해야 해요.' }); return; }
+    if (result.result === 'need-gesture') { send(ws, 'error', { message: '매뉴얼 담당의 손짓을 기다려 주세요.' }); return; }
     if (result.room) { if (result.room.status === 'won' && !result.room.scoreSaved) { try { await persistRoomScore(result.room); result.room = await getRoom(code); } catch (error) { console.error('Leaderboard save failed:', error.message); } } broadcast(result.room); }
   });
   ws.on('close', () => { remove(ws).catch(() => {}); });
