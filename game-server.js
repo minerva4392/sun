@@ -180,7 +180,10 @@ function publicState(room, playerId) {
       gestureSent: room.gestureSentRound === room.round
     } : {}),
     ...(player?.role === 'deaf' && module ? { signal: module.signal, cluesSent: room.cluesSent || [] } : {}),
-    ...(player?.role === 'blind' && module ? { signal: module.signal, hasGesture: room.gestureSentRound === room.round } : {})
+    ...(player?.role === 'blind' && module ? {
+      signal: { symbol: module.signal.symbol, pattern: module.signal.pattern },
+      hasGesture: room.gestureSentRound === room.round
+    } : {})
   };
 }
 function addEvent(room, event) {

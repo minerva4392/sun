@@ -85,6 +85,7 @@
   function configureRole() {
     document.querySelector('.arena .controls').style.display = 'none';
     if (role === 'blind') {
+      $('signalLight').hidden = true;
       $('question').style.display = $('subhint').style.display = 'none';
       $('deafHint').style.display = 'block'; $('deafHint').textContent = '매뉴얼 담당자의 손짓을 기다리세요.';
       document.querySelector('.msg-head').style.display = $('message').style.display = $('messageButtons').style.display = 'none';
@@ -190,7 +191,6 @@
       if (role === 'blind') {
         const signal = s.signal;
         $('bombDisplay').hidden = false;
-        $('signalLight').style.backgroundColor = ({ 빨강: '#d9655b', 파랑: '#5889a5', 초록: '#81775a' })[signal?.color] || '#66716a';
         $('signalSymbol').textContent = ({ 별: '★', 원: '●', 삼각형: '▲' })[signal?.symbol] || '◇';
         $('signalPattern').textContent = ({ 고정: '━━━━', '느리게 점멸': '●  ●', '빠르게 점멸': '●●●' })[signal?.pattern] || '···';
         if (!s.hasGesture) {
