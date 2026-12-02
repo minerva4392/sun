@@ -65,7 +65,6 @@ function beginLevel(room, level) {
   room.score = null;
   room.scoreSaved = true;
   room.modules = makeModules(level);
-  room.eventId = 0;
   room.events = [];
   room.cluesSent = [];
   room.manualSelectedRound = -1;
@@ -290,9 +289,10 @@ wss.on('connection', ws => {
       if (msg.type === 'describe' && player.role === 'deaf' && room.status === 'playing') {
         const field = features.find(item => item.key === msg.field);
         if (!field || room.cluesSent.includes(field.key)) return 'ignored';
+        const description = String(msg.text || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 120);
+        if (!description) return 'empty-description';
         room.cluesSent.push(field.key);
-        const value = room.modules[room.round].signal[field.key];
-        addEvent(room, { type: 'bomb-description', target: 'mute', text: `폭탄 설명 · ${field.label}: ${value}`, field: field.key, value });
+        addEvent(room, { type: 'bomb-description', target: 'mute', text: `폭탄 설명 · ${player.name}: ${description}`, field: field.key });
         return 'updated';
       }
       if (msg.type === 'select-manual' && player.role === 'mute' && room.status === 'playing') {
@@ -343,6 +343,7 @@ wss.on('connection', ws => {
     if (result.result === 'need-three') { send(ws, 'error', { message: '세 역할이 모두 참가해야 시작할 수 있어요.' }); return; }
     if (result.result === 'level-not-cleared') { send(ws, 'error', { message: '현재 레벨을 먼저 클리어해야 해요.' }); return; }
     if (result.result === 'need-clues') { send(ws, 'error', { message: '폭탄 설명 세 가지를 모두 전달받은 뒤 매뉴얼을 고르세요.' }); return; }
+    if (result.result === 'empty-description') { send(ws, 'error', { message: '폭탄 특징을 입력해 주세요.' }); return; }
     if (result.result === 'need-manual-selection') { send(ws, 'error', { message: '먼저 맞는 매뉴얼을 선택해야 해요.' }); return; }
     if (result.result === 'need-gesture') { send(ws, 'error', { message: '매뉴얼 담당의 손짓을 기다려 주세요.' }); return; }
     if (result.room) { if (result.room.status === 'won' && !result.room.scoreSaved) { try { await persistRoomScore(result.room); result.room = await getRoom(code); } catch (error) { console.error('Leaderboard save failed:', error.message); } } broadcast(result.room); }
