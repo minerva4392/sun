@@ -101,14 +101,16 @@
       $('operatorNote').textContent = '정답 매뉴얼을 선택한 뒤 버튼 번호에 맞는 손짓을 보내세요. 말로 설명할 수 없어요.';
     } else {
       $('choices').style.display = 'none'; $('question').style.display = 'none';
-      $('subhint').style.display = $('deafHint').style.display = 'block'; $('messageButtons').style.display = 'grid';
+      $('subhint').style.display = $('deafHint').style.display = 'block';
+      document.querySelector('.msg-head').style.display = $('message').style.display = $('messageButtons').style.display = 'none';
+      $('observerActions').hidden = false;
       $('subhint').textContent = '폭탄 모습을 살펴보고 특징을 하나씩 말 없는 매뉴얼 담당에게 전달하세요.';
       $('deafHint').textContent = '관찰한 폭탄 신호를 불러오는 중…';
       $('operatorNote').textContent = '색, 기호, 점멸 방식을 각각 전달하면 매뉴얼 담당이 맞는 설명서를 찾을 수 있어요.';
-      $('messageButtons').innerHTML = [
+      $('observerActions').innerHTML = [
         ['color', '색 설명 전달'], ['symbol', '기호 설명 전달'], ['pattern', '점멸 방식 전달']
-      ].map(([field, label]) => '<button class="msg-btn" data-field="' + field + '">' + label + '</button>').join('');
-      $('messageButtons').querySelectorAll('[data-field]').forEach(b => b.onclick = () => send('describe', { field: b.dataset.field }));
+      ].map(([field, label]) => '<button class="msg-btn" data-field="' + field + '" disabled>' + label + '</button>').join('');
+      $('observerActions').querySelectorAll('[data-field]').forEach(b => b.onclick = () => send('describe', { field: b.dataset.field }));
     }
   }
   function renderState(s) {
@@ -158,7 +160,14 @@
       if (role === 'deaf') {
         const signal = s.signal;
         $('deafHint').textContent = signal ? '폭탄 모습 › 색 ' + signal.color + ' · 기호 ' + signal.symbol + ' · 점멸 ' + signal.pattern : '폭탄 신호를 불러오는 중…';
-        $('messageButtons').querySelectorAll('[data-field]').forEach(button => { button.disabled = (s.cluesSent || []).includes(button.dataset.field); });
+        const values = { color: signal?.color, symbol: signal?.symbol, pattern: signal?.pattern };
+        const labels = { color: '색', symbol: '기호', pattern: '점멸 방식' };
+        $('observerActions').querySelectorAll('[data-field]').forEach(button => {
+          const field = button.dataset.field, sent = (s.cluesSent || []).includes(field);
+          button.disabled = !signal || sent;
+          button.textContent = sent ? labels[field] + ': ' + values[field] + ' · 전달 완료' : labels[field] + ' 특징: ' + values[field] + ' 전달';
+        });
+        $('operatorNote').textContent = (s.cluesSent || []).length === 3 ? '세 가지 특징을 모두 전달했어요. 매뉴얼 담당이 맞는 설명서를 고르고 있어요.' : '버튼을 하나씩 눌러 폭탄 특징을 매뉴얼 담당에게 전달하세요.';
       }
       if (role === 'blind') {
         const signal = s.signal;
