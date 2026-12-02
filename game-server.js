@@ -2,13 +2,37 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, randomInt } = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const { Redis } = require('@upstash/redis');
 
 const root = __dirname;
 const port = Number(process.env.PORT || 3000);
-const answers = [1, 2, 0];
+const colors = ['빨강', '파랑', '초록'];
+const symbols = ['별', '원', '삼각형'];
+const patterns = ['고정', '느리게 점멸', '빠르게 점멸'];
+function makeModule() {
+  const signal = { color: colors[randomInt(colors.length)], symbol: symbols[randomInt(symbols.length)], pattern: patterns[randomInt(patterns.length)] };
+  const fields = [
+    { key: 'color', label: '색이', values: colors },
+    { key: 'symbol', label: '기호가', values: symbols },
+    { key: 'pattern', label: '점멸 방식이', values: patterns }
+  ];
+  const field = fields[randomInt(fields.length)];
+  const target = field.values[randomInt(field.values.length)];
+  const yes = randomInt(3);
+  let no = randomInt(2);
+  if (no >= yes) no++;
+  const matched = signal[field.key] === target;
+  const answer = matched ? yes : no;
+  return {
+    signal,
+    answer,
+    manual: `매뉴얼 규칙: 표시의 ${field.label} '${target}'이면 ${yes + 1}번, 아니면 ${no + 1}번 버튼을 누른다.`,
+    clue: `표시 색: ${signal.color}　기호: ${signal.symbol}　점멸: ${signal.pattern}`
+  };
+}
+function makeModules() { return Array.from({ length: 3 }, makeModule); }
 const localRooms = new Map();
 const localScores = [];
 const redis = process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN
@@ -94,7 +118,16 @@ async function updateRoom(code, update) {
 }
 function publicState(room, playerId) {
   const timeLeft = room.status === 'playing' ? Math.max(0, Math.ceil((room.endsAt - Date.now()) / 1000)) : room.timeLeft;
-  return { code: room.code, players: room.players.map(p => ({ name: p.name, role: p.role, connected: p.connected })), host: room.host, isHost: room.host === playerId, started: room.status === 'playing', round: room.round, timeLeft, strikes: room.strikes, status: room.status };
+  const player = room.players.find(p => p.id === playerId);
+  const module = room.modules?.[room.round];
+  return {
+    code: room.code, players: room.players.map(p => ({ name: p.name, role: p.role, connected: p.connected })),
+    host: room.host, hostRole: room.players.find(p => p.id === room.host)?.role, isHost: room.host === playerId, started: room.status === 'playing', round: room.round,
+    timeLeft, strikes: room.strikes, status: room.status,
+    ...(player?.role === 'mute' && module ? { manual: module.manual, manualSent: room.manualDeliveredRound === room.round } : {}),
+    ...(player?.role === 'deaf' && module ? { signal: module.signal, clue: module.clue, manualReceived: room.manualDeliveredRound === room.round } : {}),
+    ...(player?.role === 'blind' && module ? { hasGuide: room.guideSentRound === room.round } : {})
+  };
 }
 function addEvent(room, event) {
   room.eventId = (room.eventId || 0) + 1;
@@ -112,7 +145,7 @@ function broadcast(room) {
     ws.eventCursor = room.eventId;
   }
 }
-function makeCode() { return Math.random().toString(36).slice(2, 7).toUpperCase(); }
+function makeCode() { return String(randomInt(10000, 100000)); }
 async function remove(ws) {
   if (!ws.roomCode) return;
   const code = ws.roomCode; ws.roomCode = null;
@@ -163,9 +196,10 @@ wss.on('connection', ws => {
     }
     if (msg.type === 'join') {
       if (ws.roomCode) return;
-      const code = String(msg.code || '').trim().toUpperCase();
+      const code = String(msg.code || '').replace(/\D/g, '').slice(0, 5);
       const role = ['blind', 'mute', 'deaf'].includes(msg.role) ? msg.role : '';
       const name = String(msg.name || '').trim().slice(0, 18);
+      if (code.length !== 5) { send(ws, 'error', { message: '방 코드는 5자리 숫자예요.' }); return; }
       if (!role || !name) { send(ws, 'error', { message: '이름과 역할을 입력해 주세요.' }); return; }
       const result = await updateRoom(code, room => {
         if (room.players.length >= 3) return '방이 가득 찼어요.';
@@ -187,23 +221,33 @@ wss.on('connection', ws => {
         if (room.host !== ws.id) return 'only-host';
         if (room.players.length !== 3) return 'need-three';
         if (room.status === 'playing') return 'already-playing';
-        room.round = 0; room.timeLeft = 120; room.strikes = 0; room.status = 'playing'; room.startedAt = Date.now(); room.endsAt = room.startedAt + 120000; room.runId = randomUUID(); room.score = null; room.scoreSaved = true; return 'updated';
+        room.round = 0; room.timeLeft = 120; room.strikes = 0; room.status = 'playing'; room.startedAt = Date.now(); room.endsAt = room.startedAt + 120000; room.runId = randomUUID(); room.score = null; room.scoreSaved = true; room.modules = makeModules(); room.manualDeliveredRound = -1; room.guideSentRound = -1; room.guidedChoice = null; return 'updated';
       }
       if (msg.type === 'message' && player.role === 'mute' && room.status === 'playing') {
-        addEvent(room, { type: 'team-message', target: 'deaf', text: String(msg.text || '').slice(0, 50), from: player.name }); return 'updated';
+        if (room.manualDeliveredRound === room.round) return 'ignored';
+        room.manualDeliveredRound = room.round;
+        addEvent(room, { type: 'team-message', target: 'deaf', text: room.modules[room.round].manual, from: player.name }); return 'updated';
       }
       if (msg.type === 'guide' && player.role === 'deaf' && room.status === 'playing') {
-        addEvent(room, { type: 'guide', target: 'blind', text: String(msg.text || '').slice(0, 50), from: player.name }); return 'updated';
+        const choice = Number(msg.choice);
+        if (room.manualDeliveredRound !== room.round) return 'need-manual';
+        if (![0, 1, 2].includes(choice)) return 'ignored';
+        room.guideSentRound = room.round;
+        room.guidedChoice = choice;
+        addEvent(room, { type: 'guide', target: 'blind', text: `${choice + 1}번 버튼을 누르세요.`, from: player.name }); return 'updated';
       }
       if (msg.type === 'answer' && player.role === 'blind' && room.status === 'playing') {
         const choice = Number(msg.choice);
         if (![0, 1, 2].includes(choice)) return 'ignored';
+        if (room.guideSentRound !== room.round) return 'need-guide';
         if (room.endsAt <= Date.now()) { room.status = 'failed'; room.endsAt = null; return 'updated'; }
-        if (choice === answers[room.round]) {
+        if (choice === room.guidedChoice && choice === room.modules[room.round].answer) {
           room.round++;
-          if (room.round >= answers.length) { room.status = 'won'; room.endsAt = null; room.score = { runId: room.runId, team: room.teamName || '해오름제 팀', seconds: Math.floor((Date.now() - room.startedAt) / 1000), strikes: room.strikes, playedAt: new Date().toISOString() }; room.scoreSaved = false; }
+          room.manualDeliveredRound = -1; room.guideSentRound = -1; room.guidedChoice = null;
+          if (room.round >= room.modules.length) { room.status = 'won'; room.endsAt = null; room.score = { runId: room.runId, team: room.teamName || '해오름제 팀', seconds: Math.floor((Date.now() - room.startedAt) / 1000), strikes: room.strikes, playedAt: new Date().toISOString() }; room.scoreSaved = false; }
         } else {
           room.strikes++;
+          room.guideSentRound = -1; room.guidedChoice = null;
           if (room.strikes >= 3) { room.status = 'failed'; room.endsAt = null; }
         }
         return 'updated';
@@ -212,6 +256,8 @@ wss.on('connection', ws => {
     });
     if (result.result === 'only-host') { send(ws, 'error', { message: '방장만 게임을 시작할 수 있어요.' }); return; }
     if (result.result === 'need-three') { send(ws, 'error', { message: '세 역할이 모두 참가해야 시작할 수 있어요.' }); return; }
+    if (result.result === 'need-manual') { send(ws, 'error', { message: '먼저 매뉴얼 담당이 규칙을 전달해야 해요.' }); return; }
+    if (result.result === 'need-guide') { send(ws, 'error', { message: '먼저 해결 담당의 번호 지시를 기다려 주세요.' }); return; }
     if (result.room) { if (result.room.status === 'won' && !result.room.scoreSaved) { try { await persistRoomScore(result.room); result.room = await getRoom(code); } catch (error) { console.error('Leaderboard save failed:', error.message); } } broadcast(result.room); }
   });
   ws.on('close', () => { remove(ws).catch(() => {}); });
