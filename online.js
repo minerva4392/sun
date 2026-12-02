@@ -2,23 +2,49 @@
   const $ = id => document.getElementById(id);
   const roleNames = { blind: '색약 해제 담당', mute: '무음 매뉴얼 담당', deaf: '폭탄 관찰 담당' };
   let ws, role, host = false, connected = false, lastStatus = 'waiting', activeState = null, renderedRound = -1;
+  function formatTime(seconds) { return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0'); }
+  function renderRecords(list, records) {
+    list.replaceChildren();
+    if (!records.length) { const li = document.createElement('li'); li.className = 'leaderboard-empty'; li.textContent = '아직 이 레벨의 기록이 없어요.'; list.append(li); return; }
+    records.forEach((record, index) => {
+      const li = document.createElement('li'); li.className = 'leaderboard-row';
+      const rank = document.createElement('b'); rank.textContent = String(index + 1).padStart(2, '0');
+      const team = document.createElement('span'); team.className = 'leaderboard-team'; team.textContent = 'LV ' + (record.level || 1) + ' · ' + record.team;
+      const time = document.createElement('strong'); time.textContent = formatTime(record.seconds);
+      const strikes = document.createElement('small'); strikes.textContent = '실수 ' + record.strikes + '회';
+      li.append(rank, team, time, strikes); list.append(li);
+    });
+  }
   async function loadLeaderboard() {
     const list = $('leaderboardList'); if (!list) return;
     try {
       const response = await fetch('/api/leaderboard', { cache: 'no-store' });
       if (!response.ok) throw new Error('unavailable');
-      const { records } = await response.json();
-      list.replaceChildren();
-      if (!records.length) { const li = document.createElement('li'); li.className = 'leaderboard-empty'; li.textContent = '아직 기록이 없어요. 첫 기록에 도전해 보세요!'; list.append(li); return; }
-      records.forEach((record, index) => {
-        const li = document.createElement('li'); li.className = 'leaderboard-row';
-        const rank = document.createElement('b'); rank.textContent = String(index + 1).padStart(2, '0');
-        const team = document.createElement('span'); team.className = 'leaderboard-team'; team.textContent = record.team;
-        const time = document.createElement('strong'); time.textContent = `${String(Math.floor(record.seconds / 60)).padStart(2, '0')}:${String(record.seconds % 60).padStart(2, '0')}`;
-        const strikes = document.createElement('small'); strikes.textContent = `실수 ${record.strikes}회`;
-        li.append(rank, team, time, strikes); list.append(li);
-      });
+      const { records } = await response.json(); renderRecords(list, records);
     } catch { list.textContent = '순위표를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.'; }
+  }
+  async function showClear(s) {
+    $('clearOverlay').hidden = false;
+    $('clearedLevel').textContent = 'LEVEL ' + String(s.level).padStart(2, '0') + ' CLEAR';
+    $('clearTime').textContent = formatTime(s.elapsedSeconds || 0);
+    const canAdvance = s.isHost && s.players.length === 3;
+    $('nextLevelBtn').disabled = !canAdvance;
+    $('nextLevelBtn').textContent = canAdvance ? '다음 레벨 도전' : s.isHost ? '세 명이 모이면 계속할 수 있어요' : '방장이 다음 레벨을 시작해요';
+    $('nextLevelInfo').textContent = '레벨이 오를수록 매뉴얼 선택지가 늘고 제한 시간이 줄어요.';
+    $('clearRank').textContent = '순위를 불러오는 중…';
+    const list = $('clearLeaderboard');
+    try {
+      const query = new URLSearchParams({ level: String(s.level), runId: s.runId || '' });
+      const response = await fetch('/api/leaderboard?' + query.toString(), { cache: 'no-store' });
+      if (!response.ok) throw new Error('unavailable');
+      const { records, rank } = await response.json();
+      $('clearRank').textContent = rank ? '이번 기록 · ' + rank + '위' : '순위 기록이 아직 반영되지 않았어요.';
+      renderRecords(list, records);
+      loadLeaderboard();
+    } catch {
+      $('clearRank').textContent = '순위를 불러오지 못했어요.';
+      list.textContent = '잠시 후 다시 확인해 주세요.';
+    }
   }
   const send = (type, data = {}) => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type, ...data })); };
   const status = text => { $('lobbyStatus').textContent = text; };
@@ -103,9 +129,10 @@
     for (let i = 1; i <= 3; i++) $('s' + i).classList.toggle('hit', i <= s.strikes);
     if (s.status === 'playing') {
       $('overlay').style.display = 'none';
+      $('clearOverlay').hidden = true;
       if (renderedRound !== s.round) {
         renderedRound = s.round;
-        $('round').textContent = 'MODULE 0' + (s.round + 1) + ' / 03';
+        $('round').textContent = 'LV ' + String(s.level).padStart(2, '0') + ' · MODULE 0' + (s.round + 1) + ' / 03';
         $('message').textContent = role === 'mute' ? '' : role === 'deaf' ? '폭탄 특징을 전달하세요.' : '매뉴얼 담당자의 손짓을 기다리세요.';
         $('message').classList.add('empty');
         $('deafHint').textContent = role === 'blind' ? '매뉴얼 담당자의 손짓을 기다리세요.' : '';
@@ -145,11 +172,11 @@
     }
     if (s.status === 'won' || s.status === 'failed') {
       $('overlay').style.display = 'none'; $('question').style.display = 'block';
-      $('question').innerHTML = s.status === 'won' ? '<em>폭탄 해제 성공!</em> 세 명이 임무를 완수했어요.' : '<em>작전 실패</em> 팀원과 다시 도전해 보세요.';
+      $('question').innerHTML = s.status === 'won' ? '<em>LEVEL CLEAR!</em> 폭탄을 해제했어요.' : '<em>작전 실패</em> 팀원과 다시 도전해 보세요.';
       $('deafHint').style.display = role === 'deaf' ? 'block' : 'none';
       $('message').textContent = s.status === 'won' ? 'MISSION COMPLETE · 함께 해냈어요!' : 'MISSION FAILED · 방장이 다시 시작할 수 있어요.';
       $('onlineStart').textContent = '방장이 새 게임을 시작할 수 있어요';
-      if (s.status === 'won' && lastStatus !== 'won') loadLeaderboard();
+      if (s.status === 'won' && lastStatus !== 'won') showClear(s);
     }
     if (s.status === 'paused') { $('overlay').style.display = 'grid'; status('플레이어 연결이 끊겨 작전을 멈췄어요. 다시 참가하면 이어갈 수 있어요.'); }
     if (s.status === 'waiting') { $('overlay').style.display = 'grid'; status('내 역할: ' + roleNames[role] + ' · 방 코드 ' + s.code + ' · ' + count + '/3명'); }
@@ -158,6 +185,7 @@
   $('refreshLeaderboard').onclick = loadLeaderboard;
   $('joinRoom').onclick = () => connect('join');
   $('onlineStart').onclick = () => send('start');
+  $('nextLevelBtn').onclick = () => send('next-level');
   $('readyBtn').onclick = () => { document.querySelector('.modal p').textContent = '폭탄 관찰 담당이 세 가지 특징을 전달합니다. 말 없는 매뉴얼 담당은 세 설명서 중 맞는 것을 고르고 손짓을 보냅니다. 색약 해제 담당은 손짓 약속대로 폭탄 버튼을 누릅니다.'; status('세 명 모두 다른 컴퓨터에서 같은 방 코드로 접속하면 됩니다.'); };
   $('copyInvite').onclick = async () => {
     let base = location.protocol === 'file:' ? 'http://localhost:3000/' : location.href;

@@ -21,14 +21,15 @@ const gestures = [
   { icon: '☝️', name: '검지' },
   { icon: '✌️', name: 'V자' }
 ];
-function makeModule() {
+function makeModule(level = 1) {
   const signal = { color: colors[randomInt(colors.length)], symbol: symbols[randomInt(symbols.length)], pattern: patterns[randomInt(patterns.length)] };
   const targetFeature = features[randomInt(features.length)];
   const correctValue = signal[targetFeature.key];
   const correct = { key: targetFeature.key, value: correctValue, action: randomInt(3), correct: true };
   const cards = [correct];
+  const manualCount = Math.min(3 + Math.max(0, level - 1), 7);
   const seen = new Set([`${correct.key}:${correct.value}`]);
-  while (cards.length < 3) {
+  while (cards.length < manualCount) {
     const feature = features[randomInt(features.length)];
     const wrongValues = feature.values.filter(value => value !== signal[feature.key]);
     const value = wrongValues[randomInt(wrongValues.length)];
@@ -50,7 +51,26 @@ function makeModule() {
     clue: `표시 색: ${signal.color}　기호: ${signal.symbol}　점멸: ${signal.pattern}`
   };
 }
-function makeModules() { return Array.from({ length: 3 }, makeModule); }
+function makeModules(level = 1) { return Array.from({ length: 3 }, () => makeModule(level)); }
+function levelTimeLimit(level) { return Math.max(45, 120 - (level - 1) * 10); }
+function beginLevel(room, level) {
+  room.level = level;
+  room.round = 0;
+  room.timeLeft = levelTimeLimit(level);
+  room.strikes = 0;
+  room.status = 'playing';
+  room.startedAt = Date.now();
+  room.endsAt = room.startedAt + room.timeLeft * 1000;
+  room.runId = randomUUID();
+  room.score = null;
+  room.scoreSaved = true;
+  room.modules = makeModules(level);
+  room.cluesSent = [];
+  room.manualSelectedRound = -1;
+  room.selectedAction = null;
+  room.gestureSentRound = -1;
+  room.gestureAction = null;
+}
 const localRooms = new Map();
 const localScores = [];
 const redis = process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN
@@ -58,9 +78,17 @@ const redis = process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN
   : null;
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8' };
 const server = http.createServer((req, res) => {
-  const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  const requestUrl = new URL(req.url, 'http://localhost');
+  const pathname = decodeURIComponent(requestUrl.pathname);
   if (pathname === '/api/leaderboard' && req.method === 'GET') {
-    readLeaderboard().then(records => res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(JSON.stringify({ records })))
+    const levelValue = Number(requestUrl.searchParams.get('level'));
+    const level = Number.isInteger(levelValue) && levelValue > 0 ? levelValue : null;
+    const runId = requestUrl.searchParams.get('runId');
+    readLeaderboard(level).then(allRecords => {
+      const found = runId ? allRecords.findIndex(record => record.runId === runId) : -1;
+      const rank = found < 0 ? null : found + 1;
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(JSON.stringify({ records: allRecords.slice(0, 10), rank }));
+    })
       .catch(error => { console.error('Leaderboard read failed:', error.message); res.writeHead(503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(JSON.stringify({ error: '순위표를 불러오지 못했어요.' })); });
     return;
   }
@@ -81,11 +109,12 @@ function key(code) { return `bomb-room:${code}`; }
 function send(ws, type, data = {}) { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type, ...data })); }
 function decodeRoom(value) { return typeof value === 'string' ? JSON.parse(value) : value; }
 function cleanTeamName(value, fallback = '해오름제 팀') { return String(value || fallback).replace(/[<>\x00-\x1f\x7f]/g, '').trim().slice(0, 24) || fallback; }
-function sortScores(records) { return records.sort((a, b) => a.seconds - b.seconds || a.strikes - b.strikes || a.playedAt.localeCompare(b.playedAt)).slice(0, 10); }
-async function readLeaderboard() {
-  if (!redis) return sortScores([...localScores]);
+function sortScores(records) { return records.sort((a, b) => (b.level || 1) - (a.level || 1) || a.seconds - b.seconds || a.strikes - b.strikes || a.playedAt.localeCompare(b.playedAt)); }
+async function readLeaderboard(level = null) {
+  if (!redis) return sortScores([...localScores]).filter(record => level == null || (record.level || 1) === level);
   const values = await redis.lrange('bomb-leaderboard', 0, 199);
-  return sortScores(values.map(value => { try { return typeof value === 'string' ? JSON.parse(value) : value; } catch { return null; } }).filter(x => x && typeof x.team === 'string' && Number.isFinite(x.seconds) && Number.isFinite(x.strikes)));
+  return sortScores(values.map(value => { try { return typeof value === 'string' ? JSON.parse(value) : value; } catch { return null; } }).filter(x => x && typeof x.team === 'string' && Number.isFinite(x.seconds) && Number.isFinite(x.strikes)))
+    .filter(record => level == null || (record.level || 1) === level);
 }
 async function saveScore(record) {
   if (!redis) { if (!localScores.some(item => item.runId === record.runId)) localScores.push(record); return; }
@@ -141,7 +170,8 @@ function publicState(room, playerId) {
   return {
     code: room.code, players: room.players.map(p => ({ name: p.name, role: p.role, connected: p.connected })),
     host: room.host, hostRole: room.players.find(p => p.id === room.host)?.role, isHost: room.host === playerId, started: room.status === 'playing', round: room.round,
-    timeLeft, strikes: room.strikes, status: room.status,
+    level: room.level || 1, timeLeft, strikes: room.strikes, status: room.status,
+    elapsedSeconds: room.score?.seconds ?? null, runId: room.score?.runId || room.runId,
     ...(player?.role === 'mute' && module ? {
       manuals: module.manuals.map(({ id, text }) => ({ id, text })),
       cluesReady: room.cluesSent?.length === 3,
@@ -213,7 +243,7 @@ wss.on('connection', ws => {
       let room, created = false;
       for (let attempt = 0; attempt < 5 && !created; attempt++) {
         const code = makeCode();
-        room = { code, teamName: cleanTeamName(msg.teamName, `${name} 팀`), players: [{ id: ws.id, name, role, connected: true }], host: ws.id, status: 'waiting', round: 0, timeLeft: 120, endsAt: null, strikes: 0, eventId: 0, events: [] };
+        room = { code, teamName: cleanTeamName(msg.teamName, `${name} 팀`), players: [{ id: ws.id, name, role, connected: true }], host: ws.id, status: 'waiting', level: 1, round: 0, timeLeft: 120, endsAt: null, strikes: 0, eventId: 0, events: [] };
         created = await createRoom(room);
       }
       if (!created) { send(ws, 'error', { message: '방을 만들지 못했어요. 다시 시도해 주세요.' }); return; }
@@ -247,7 +277,13 @@ wss.on('connection', ws => {
         if (room.host !== ws.id) return 'only-host';
         if (room.players.length !== 3) return 'need-three';
         if (room.status === 'playing') return 'already-playing';
-        room.round = 0; room.timeLeft = 120; room.strikes = 0; room.status = 'playing'; room.startedAt = Date.now(); room.endsAt = room.startedAt + 120000; room.runId = randomUUID(); room.score = null; room.scoreSaved = true; room.modules = makeModules(); room.cluesSent = []; room.manualSelectedRound = -1; room.selectedAction = null; room.gestureSentRound = -1; room.gestureAction = null; return 'updated';
+        beginLevel(room, room.level || 1); return 'updated';
+      }
+      if (msg.type === 'next-level') {
+        if (room.host !== ws.id) return 'only-host';
+        if (room.status !== 'won') return 'level-not-cleared';
+        if (room.players.length !== 3) return 'need-three';
+        beginLevel(room, (room.level || 1) + 1); return 'updated';
       }
       if (msg.type === 'describe' && player.role === 'deaf' && room.status === 'playing') {
         const field = features.find(item => item.key === msg.field);
@@ -291,7 +327,7 @@ wss.on('connection', ws => {
         if (choice === room.gestureAction && choice === room.modules[room.round].answer) {
           room.round++;
           room.cluesSent = []; room.manualSelectedRound = -1; room.selectedAction = null; room.gestureSentRound = -1; room.gestureAction = null;
-          if (room.round >= room.modules.length) { room.status = 'won'; room.endsAt = null; room.score = { runId: room.runId, team: room.teamName || '해오름제 팀', seconds: Math.floor((Date.now() - room.startedAt) / 1000), strikes: room.strikes, playedAt: new Date().toISOString() }; room.scoreSaved = false; }
+          if (room.round >= room.modules.length) { room.status = 'won'; room.endsAt = null; room.score = { runId: room.runId, team: room.teamName || '해오름제 팀', level: room.level || 1, seconds: Math.max(1, Math.floor((Date.now() - room.startedAt) / 1000)), strikes: room.strikes, playedAt: new Date().toISOString() }; room.scoreSaved = false; }
         } else {
           room.strikes++;
           room.cluesSent = []; room.manualSelectedRound = -1; room.selectedAction = null; room.gestureSentRound = -1; room.gestureAction = null;
@@ -303,6 +339,7 @@ wss.on('connection', ws => {
     });
     if (result.result === 'only-host') { send(ws, 'error', { message: '방장만 게임을 시작할 수 있어요.' }); return; }
     if (result.result === 'need-three') { send(ws, 'error', { message: '세 역할이 모두 참가해야 시작할 수 있어요.' }); return; }
+    if (result.result === 'level-not-cleared') { send(ws, 'error', { message: '현재 레벨을 먼저 클리어해야 해요.' }); return; }
     if (result.result === 'need-clues') { send(ws, 'error', { message: '폭탄 설명 세 가지를 모두 전달받은 뒤 매뉴얼을 고르세요.' }); return; }
     if (result.result === 'need-manual-selection') { send(ws, 'error', { message: '먼저 맞는 매뉴얼을 선택해야 해요.' }); return; }
     if (result.result === 'need-gesture') { send(ws, 'error', { message: '매뉴얼 담당의 손짓을 기다려 주세요.' }); return; }
