@@ -65,6 +65,8 @@ function beginLevel(room, level) {
   room.score = null;
   room.scoreSaved = true;
   room.modules = makeModules(level);
+  room.eventId = 0;
+  room.events = [];
   room.cluesSent = [];
   room.manualSelectedRound = -1;
   room.selectedAction = null;
@@ -224,7 +226,7 @@ async function syncConnectedRooms() {
     let room = await getRoom(code);
     if (!room) continue;
     if (room.status === 'playing' && room.endsAt <= Date.now()) {
-      await updateRoom(code, current => { if (current.status === 'playing' && current.endsAt <= Date.now()) { current.status = 'failed'; current.endsAt = null; } });
+      await updateRoom(code, current => { if (current.status === 'playing' && current.endsAt <= Date.now()) { current.status = 'failed'; current.timeLeft = 0; current.endsAt = null; } });
       room = await getRoom(code);
     }
     if (room?.status === 'won' && !room.scoreSaved) { try { await persistRoomScore(room); room = await getRoom(code); } catch (error) { console.error('Leaderboard save failed:', error.message); } }
@@ -302,7 +304,7 @@ wss.on('connection', ws => {
         if (selected !== module.correctManual) {
           room.strikes++;
           addEvent(room, { type: 'manual-result', target: 'mute', text: '그 설명서는 폭탄 신호와 맞지 않아요. 다시 확인해 주세요.' });
-          if (room.strikes >= 3) { room.status = 'failed'; room.endsAt = null; }
+          if (room.strikes >= 3) { room.status = 'failed'; room.timeLeft = Math.max(0, Math.ceil((room.endsAt - Date.now()) / 1000)); room.endsAt = null; }
           return 'updated';
         }
         room.manualSelectedRound = room.round;
@@ -323,7 +325,7 @@ wss.on('connection', ws => {
         const choice = Number(msg.choice);
         if (![0, 1, 2].includes(choice)) return 'ignored';
         if (room.gestureSentRound !== room.round) return 'need-gesture';
-        if (room.endsAt <= Date.now()) { room.status = 'failed'; room.endsAt = null; return 'updated'; }
+        if (room.endsAt <= Date.now()) { room.status = 'failed'; room.timeLeft = 0; room.endsAt = null; return 'updated'; }
         if (choice === room.gestureAction && choice === room.modules[room.round].answer) {
           room.round++;
           room.cluesSent = []; room.manualSelectedRound = -1; room.selectedAction = null; room.gestureSentRound = -1; room.gestureAction = null;
@@ -331,7 +333,7 @@ wss.on('connection', ws => {
         } else {
           room.strikes++;
           room.cluesSent = []; room.manualSelectedRound = -1; room.selectedAction = null; room.gestureSentRound = -1; room.gestureAction = null;
-          if (room.strikes >= 3) { room.status = 'failed'; room.endsAt = null; }
+          if (room.strikes >= 3) { room.status = 'failed'; room.timeLeft = Math.max(0, Math.ceil((room.endsAt - Date.now()) / 1000)); room.endsAt = null; }
         }
         return 'updated';
       }

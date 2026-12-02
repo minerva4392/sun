@@ -131,6 +131,7 @@
     if (s.status === 'playing') {
       $('overlay').style.display = 'none';
       $('clearOverlay').hidden = true;
+      $('failOverlay').hidden = true;
       if (renderedRound !== s.round) {
         renderedRound = s.round;
         $('round').textContent = 'LV ' + String(s.level).padStart(2, '0') + ' · MODULE 0' + (s.round + 1) + ' / 03';
@@ -177,7 +178,21 @@
       $('deafHint').style.display = role === 'deaf' ? 'block' : 'none';
       $('message').textContent = s.status === 'won' ? 'MISSION COMPLETE · 함께 해냈어요!' : 'MISSION FAILED · 방장이 다시 시작할 수 있어요.';
       $('onlineStart').textContent = '방장이 새 게임을 시작할 수 있어요';
-      if (s.status === 'won' && lastStatus !== 'won') showClear(s);
+      if (s.status === 'won') {
+        $('failOverlay').hidden = true;
+        if (lastStatus !== 'won') showClear(s);
+      } else {
+        $('clearOverlay').hidden = true;
+        $('failOverlay').hidden = false;
+        $('failedLevel').textContent = 'LEVEL ' + String(s.level).padStart(2, '0');
+        $('failureStrikes').textContent = s.strikes + ' / 3';
+        $('failureTime').textContent = '남은 시간 ' + formatTime(s.timeLeft);
+        $('failureReason').textContent = s.timeLeft <= 0 ? '제한 시간이 끝났어요.' : s.strikes >= 3 ? '실수가 세 번 누적됐어요.' : '팀원과 다시 도전해 보세요.';
+        const canRestart = s.isHost && s.players.length === 3;
+        $('restartLevelBtn').disabled = !canRestart;
+        $('restartLevelBtn').textContent = canRestart ? '같은 레벨 다시 시작' : s.isHost ? '세 명이 모이면 다시 시작할 수 있어요' : '방장이 다시 시작할 수 있어요';
+        $('restartInfo').textContent = '다시 시작하면 같은 레벨의 새로운 폭탄 패턴이 나옵니다.';
+      }
     }
     if (s.status === 'paused') { $('overlay').style.display = 'grid'; status('플레이어 연결이 끊겨 작전을 멈췄어요. 다시 참가하면 이어갈 수 있어요.'); }
     if (s.status === 'waiting') { $('overlay').style.display = 'grid'; status('내 역할: ' + roleNames[role] + ' · 방 코드 ' + s.code + ' · ' + count + '/3명'); }
@@ -187,6 +202,7 @@
   $('joinRoom').onclick = () => connect('join');
   $('onlineStart').onclick = () => send('start');
   $('nextLevelBtn').onclick = () => send('next-level');
+  $('restartLevelBtn').onclick = () => send('start');
   $('readyBtn').onclick = () => { document.querySelector('.modal p').textContent = '폭탄 관찰 담당이 세 가지 특징을 전달합니다. 말 없는 매뉴얼 담당은 세 설명서 중 맞는 것을 고르고 손짓을 보냅니다. 색약 해제 담당은 손짓 약속대로 폭탄 버튼을 누릅니다.'; status('세 명 모두 다른 컴퓨터에서 같은 방 코드로 접속하면 됩니다.'); };
   $('copyInvite').onclick = async () => {
     let base = location.protocol === 'file:' ? 'http://localhost:3000/' : location.href;
