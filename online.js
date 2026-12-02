@@ -69,8 +69,8 @@
         $('startBtn').style.display = 'none'; $('resetBtn').style.display = 'none';
         $('audioBtn').style.display = 'none'; $('replayBtn').style.display = $('passBtn').style.display = 'none';
         if (role === 'deaf') $('audioStatus').textContent = '폭탄의 색, 기호, 점멸 특징을 말 없는 담당에게 하나씩 전달하세요.';
-        if (role === 'mute') $('audioStatus').textContent = '설명과 맞는 매뉴얼을 찾고 번호에 해당하는 손짓을 보내세요.';
-        if (role === 'blind') $('audioStatus').textContent = '매뉴얼은 보이지 않아요. 손짓 약속을 따라 폭탄 버튼을 누르세요.';
+        if (role === 'mute') $('audioStatus').textContent = '정답 매뉴얼을 찾고 손짓으로 알려 주세요. 해제 담당은 확인하거나 다시 손짓을 요청할 수 있어요.';
+        if (role === 'blind') $('audioStatus').textContent = '색 표시와 매뉴얼은 보이지 않아요. 손짓을 확인하거나 다시 요청할 수 있어요.';
         configureRole();
         return;
       }
@@ -78,6 +78,7 @@
       if (msg.type === 'bomb-description' && role === 'mute') { $('message').textContent += ($('message').textContent ? '\n' : '') + msg.text; $('message').classList.remove('empty'); }
       if (msg.type === 'manual-result' && role === 'mute') { $('message').textContent = msg.text; $('message').classList.remove('empty'); }
       if (msg.type === 'gesture' && role === 'blind') { $('deafHint').style.display = 'block'; $('deafHint').textContent = `받은 손짓: ${msg.icon}`; $('operatorNote').textContent = '손짓 약속에 맞는 번호의 버튼을 누르세요.'; }
+      if (msg.type === 'gesture-feedback' && role === 'mute') { $('message').textContent = msg.text; $('message').classList.remove('empty'); }
     };
     ws.onclose = () => { connected = false; status('연결이 종료됐어요. 서버를 실행하고 http://localhost:3000 에서 참가해 주세요.'); };
     ws.onerror = () => status('게임 서버에 연결할 수 없어요. 서버를 실행한 뒤 http://localhost:3000 으로 접속해 주세요.');
@@ -99,7 +100,7 @@
       $('question').style.display = 'block'; $('question').textContent = '폭탄 관찰 담당의 설명을 듣고 맞는 매뉴얼을 찾으세요.'; $('subhint').style.display = $('deafHint').style.display = 'none';
       $('choices').replaceChildren(); $('choices').style.display = 'grid'; $('messageButtons').style.display = 'grid';
       $('messageButtons').innerHTML = '';
-      $('operatorNote').textContent = '정답 매뉴얼을 선택한 뒤 버튼 번호에 맞는 손짓을 보내세요. 말로 설명할 수 없어요.';
+      $('operatorNote').textContent = '정답 매뉴얼을 고르고 손짓을 보내세요. 해제 담당이 다시 요청하면 신호를 다시 보낼 수 있어요.';
     } else {
       $('choices').style.display = 'none'; $('question').style.display = 'none';
       $('subhint').style.display = $('deafHint').style.display = 'block';
@@ -180,7 +181,7 @@
           ].map((item, index) => '<button class="msg-btn" data-gesture="' + index + '"' + (s.gestureSent ? ' disabled' : '') + '>' + item[0] + ' ' + item[1] + '</button>').join('');
           $('messageButtons').querySelectorAll('[data-gesture]').forEach(button => button.onclick = () => send('gesture', { choice: Number(button.dataset.gesture) }));
         } else $('messageButtons').innerHTML = '';
-        $('operatorNote').textContent = s.gestureSent ? '손짓을 전달했어요. 해제 담당이 폭탄을 누르기를 기다리세요.' : s.manualSelected ? '매뉴얼의 버튼 번호와 같은 손짓을 선택하세요.' : '설명과 맞는 매뉴얼을 골라야 다음 단계로 갈 수 있어요.';
+        $('operatorNote').textContent = s.gestureSent ? '손짓을 보냈어요. 확인 또는 다시 요청 신호를 기다리세요.' : s.manualSelected ? '매뉴얼의 번호에 맞는 손짓을 선택해 보내세요.' : '설명과 맞는 매뉴얼을 골라야 다음 단계로 갈 수 있어요.';
       }
       if (role === 'deaf') {
         const signal = s.signal;
@@ -193,9 +194,16 @@
         $('bombDisplay').hidden = false;
         $('signalSymbol').textContent = ({ 별: '★', 원: '●', 삼각형: '▲' })[signal?.symbol] || '◇';
         $('signalPattern').textContent = ({ 고정: '━━━━', '느리게 점멸': '●  ●', '빠르게 점멸': '●●●' })[signal?.pattern] || '···';
+        $('messageButtons').style.display = s.hasGesture ? 'grid' : 'none';
+        $('messageButtons').innerHTML = s.hasGesture
+          ? '<button class="msg-btn" data-feedback="understood">확인했어요</button><button class="msg-btn" data-feedback="repeat">다시 손짓해 주세요</button>'
+          : '';
+        $('messageButtons').querySelectorAll('[data-feedback]').forEach(button => button.onclick = () => send('gesture-feedback', { feedback: button.dataset.feedback }));
         if (!s.hasGesture) {
           $('deafHint').textContent = '매뉴얼 담당자의 손짓을 기다리세요.';
-          $('operatorNote').textContent = '손짓 약속: 주먹=1번 · 검지=2번 · V자=3번.';
+          $('operatorNote').textContent = '손짓을 받으면 번호 버튼을 누르거나, 다시 손짓을 요청할 수 있어요.';
+        } else {
+          $('operatorNote').textContent = '손짓 약속: 주먹=1번 · 검지=2번 · V자=3번. 이해했으면 확인, 헷갈리면 다시 요청을 누르세요.';
         }
       }
     }
@@ -230,7 +238,7 @@
   $('onlineStart').onclick = () => send('start');
   $('nextLevelBtn').onclick = () => send('next-level');
   $('restartLevelBtn').onclick = () => send('start');
-  $('readyBtn').onclick = () => { document.querySelector('.modal p').textContent = '폭탄 관찰 담당이 세 가지 특징을 전달합니다. 말 없는 매뉴얼 담당은 세 설명서 중 맞는 것을 고르고 손짓을 보냅니다. 색약 해제 담당은 손짓 약속대로 폭탄 버튼을 누릅니다.'; status('세 명 모두 다른 컴퓨터에서 같은 방 코드로 접속하면 됩니다.'); };
+  $('readyBtn').onclick = () => { document.querySelector('.modal p').textContent = '폭탄 관찰 담당이 세 가지 특징을 전달합니다. 말 없는 매뉴얼 담당은 맞는 설명서를 찾고 손짓으로 알립니다. 색약 해제 담당은 확인하거나 다시 손짓을 요청한 뒤 번호 버튼을 누를 수 있어요.'; status('세 명 모두 다른 컴퓨터에서 같은 방 코드로 접속하면 됩니다.'); };
   $('copyInvite').onclick = async () => {
     let base = location.protocol === 'file:' ? 'http://localhost:3000/' : location.href;
     if (location.hostname === 'localhost' || location.protocol === 'file:') {

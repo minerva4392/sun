@@ -324,6 +324,20 @@ wss.on('connection', ws => {
         addEvent(room, { type: 'gesture', target: 'blind', icon: gestures[choice].icon });
         return 'updated';
       }
+      if (msg.type === 'gesture-feedback' && player.role === 'blind' && room.status === 'playing') {
+        if (room.gestureSentRound !== room.round) return 'need-gesture';
+        if (msg.feedback === 'repeat') {
+          room.gestureSentRound = -1;
+          room.gestureAction = null;
+          addEvent(room, { type: 'gesture-feedback', target: 'mute', text: '해제 담당이 손짓을 다시 요청했어요. 손짓을 다시 보내 주세요.' });
+          return 'updated';
+        }
+        if (msg.feedback === 'understood') {
+          addEvent(room, { type: 'gesture-feedback', target: 'mute', text: '해제 담당이 손짓을 확인했어요.' });
+          return 'updated';
+        }
+        return 'ignored';
+      }
       if (msg.type === 'answer' && player.role === 'blind' && room.status === 'playing') {
         const choice = Number(msg.choice);
         if (![0, 1, 2].includes(choice)) return 'ignored';
