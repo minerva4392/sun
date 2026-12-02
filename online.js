@@ -89,6 +89,7 @@
       $('deafHint').style.display = 'block'; $('deafHint').textContent = '매뉴얼 담당자의 손짓을 기다리세요.';
       document.querySelector('.msg-head').style.display = $('message').style.display = $('messageButtons').style.display = 'none';
       $('choices').style.display = 'flex';
+      $('choices').innerHTML = [1, 2, 3].map(number => '<button class="choice" data-index="' + (number - 1) + '" aria-label="' + number + '번 버튼">' + number + '번</button>').join('');
       $('operatorNote').textContent = '매뉴얼은 보이지 않아요. 손짓 약속: 주먹=1번 · 검지=2번 · V자=3번.';
       const bindChoices = () => $('choices').querySelectorAll('[data-index]').forEach(b => b.onclick = e => { e.stopPropagation(); send('answer', { choice: Number(b.dataset.index) }); });
       bindChoices();
